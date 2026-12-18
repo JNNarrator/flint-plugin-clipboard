@@ -524,6 +524,7 @@ impl Plugin {
         if self.entries.is_empty() {
             self.filter_source = None;
         }
+        self.status = None;
         self.persist(reader, writer);
     }
 
@@ -563,6 +564,7 @@ impl Plugin {
             entry.digest.clone(),
             copied_at.saturating_add(SUPPRESS_WINDOW_MS),
         ));
+        self.status = Some("已复制到剪贴板".to_string());
         Ok(())
     }
 
