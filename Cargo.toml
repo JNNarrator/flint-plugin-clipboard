@@ -1,6 +1,6 @@
 [package]
 name = "flint-plugin-clipboard"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 description = "Clipboard history manager for Flint: text and images, source app, search, filter, pin and hotkey"

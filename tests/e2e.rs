@@ -26,6 +26,9 @@ struct FakeHost {
     hotkey_defaults: HashMap<String, String>,
     clipboard_text: Option<String>,
     clipboard_png: Option<Vec<u8>>,
+    /// The clipboard's change counter, which the real host reports with
+    /// every write and every change event.
+    clipboard_sequence: i64,
     pin_calls: Vec<Value>,
     pinned: Option<bool>,
 }
@@ -140,17 +143,19 @@ fn handle_host(host: &Arc<Mutex<FakeHost>>, params: &Value) -> Result<Value, Str
             other => Err(format!("unknown hotkey operation {other}")),
         },
         "clipboard.write" => {
+            state.clipboard_sequence += 1;
+            let sequence = state.clipboard_sequence;
             if let Some(text) = args.get("text").and_then(Value::as_str) {
                 state.clipboard_text = Some(text.to_string());
                 state.clipboard_png = None;
-                Ok(json!({ "written": text.chars().count() }))
+                Ok(json!({ "written": text.chars().count(), "sequence": sequence }))
             } else if let Some(encoded) = args.get("image_png").and_then(Value::as_str) {
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(encoded)
                     .map_err(|error| error.to_string())?;
                 state.clipboard_png = Some(bytes);
                 state.clipboard_text = None;
-                Ok(json!({ "written": 1 }))
+                Ok(json!({ "written": 1, "sequence": sequence }))
             } else {
                 Err("clipboard.write needs text or image_png".to_string())
             }
@@ -346,9 +351,12 @@ fn history_records_dedupes_filters_searches_and_deletes() {
     let (items, filters, actions) = list_parts(&request.view);
     assert_eq!(items.len(), 3);
     assert_eq!(items[0].title, "hello world");
+    // The source has a column of its own; the subtitle is time and length.
+    let hello_caption = items[0].caption.as_deref().unwrap_or("");
+    assert!(hello_caption.contains("来自 Chrome"), "{hello_caption}");
     let hello_subtitle = items[0].subtitle.as_deref().unwrap_or("");
-    assert!(hello_subtitle.contains("来自 Chrome"), "{hello_subtitle}");
     assert!(hello_subtitle.contains("11 字"), "{hello_subtitle}");
+    assert!(!hello_subtitle.contains("来自"), "{hello_subtitle}");
     assert_eq!(items[0].actions[0].id, "copy");
     assert!(items[0].actions[0].primary);
     assert_eq!(items[0].actions[1].id, "delete");
@@ -364,8 +372,8 @@ fn history_records_dedupes_filters_searches_and_deletes() {
         }
         other => panic!("image row should use a blob icon, got {other:?}"),
     }
-    let image_subtitle = items[1].subtitle.as_deref().unwrap_or("");
-    assert!(image_subtitle.contains("来自 Safari"), "{image_subtitle}");
+    let image_caption = items[1].caption.as_deref().unwrap_or("");
+    assert!(image_caption.contains("来自 Safari"), "{image_caption}");
     assert_eq!(items[2].title, "secret password");
 
     assert_eq!(filters.len(), 4, "全部 + Chrome + Safari + WeChat");
@@ -483,10 +491,31 @@ fn history_records_dedupes_filters_searches_and_deletes() {
     let response = send_event(&provider, 7, WindowEventKind::Input, "", None, None);
     let (items, _, _) = list_parts(&response.view);
     assert_eq!(items.len(), 3);
-    let subtitle = items[0].subtitle.as_deref().unwrap_or("");
+    let caption = items[0].caption.as_deref().unwrap_or("");
     assert!(
-        subtitle.contains("来自 Chrome"),
-        "suppressed copy changed source: {subtitle}"
+        caption.contains("来自 Chrome"),
+        "suppressed copy changed source: {caption}"
+    );
+
+    // The host names the change counter of its own write, and the watcher's
+    // event carries the same counter. So the echo is recognised even when
+    // the content comes back changed - an image re-encoded on its way
+    // through the system, say - where a content digest could not match.
+    let written = host.lock().unwrap().clipboard_sequence;
+    provider.clipboard_event(&json!({
+        "change_count": written,
+        "kind": "text",
+        "text": "the same write, read back with other bytes",
+        "source": { "app": "Flint", "bundle": "" },
+        "at_ms": now_ms(),
+    }));
+    let response = send_event(&provider, 7, WindowEventKind::Input, "", None, None);
+    let (items, _, _) = list_parts(&response.view);
+    let ids: Vec<u64> = items.iter().map(|item| item.id).collect();
+    assert_eq!(
+        ids,
+        vec![hello_id, image_id, secret_id],
+        "the echo of our own write is not a copy"
     );
 
     // A real new copy is recorded normally.

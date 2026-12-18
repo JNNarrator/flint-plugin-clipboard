@@ -111,6 +111,9 @@ struct Plugin {
     last_window: Option<u64>,
     /// 点击历史条目写回后，抑制自身触发的剪贴板事件：`(digest, deadline_ms)`。
     suppress: Option<(String, u64)>,
+    /// 最近一次写回产生的剪贴板序号。宿主 watcher 推回的事件带同一个序号，
+    /// 那就是这次写回的回声——不比内容：图片经系统转一圈，字节会变。
+    self_written: Option<i64>,
     history_loaded: bool,
     watching: bool,
     hotkey_attempted: bool,
@@ -130,6 +133,7 @@ impl Plugin {
             window_open: false,
             last_window: None,
             suppress: None,
+            self_written: None,
             history_loaded: false,
             watching: false,
             hotkey_attempted: false,
@@ -528,7 +532,7 @@ impl Plugin {
         self.persist(reader, writer);
     }
 
-    /// 点击历史行：把内容写回系统剪贴板并按 digest 抑制自身事件。
+    /// 点击历史行：把内容写回系统剪贴板，并认出随之而来的回声。
     /// 不改变历史顺序：点开一条记录不是一次新的复制，它留在原位。
     fn copy_entry(
         &mut self,
@@ -540,10 +544,10 @@ impl Plugin {
             return Ok(());
         };
         let entry = self.entries[index].clone();
-        match entry.kind {
+        let written = match entry.kind {
             Kind::Text => {
                 let text = entry.text.clone().unwrap_or_default();
-                self.ask_host(reader, writer, "clipboard.write", json!({ "text": text }))?;
+                self.ask_host(reader, writer, "clipboard.write", json!({ "text": text }))?
             }
             Kind::Image => {
                 let image = entry.image.as_ref().ok_or("图片记录缺少数据")?;
@@ -556,9 +560,13 @@ impl Plugin {
                     writer,
                     "clipboard.write",
                     json!({ "image_png": encoded }),
-                )?;
+                )?
             }
-        }
+        };
+        // 宿主报告它刚做的这次改动的序号，watcher 的事件带同一个序号：
+        // 这样认回声是确定的。旧宿主不报告，就只剩按内容摘要这一条路
+        // （`SUPPRESS_WINDOW_MS` 内摘要相同的事件）。
+        self.self_written = written.get("sequence").and_then(Value::as_i64);
         let copied_at = now_ms();
         self.suppress = Some((
             entry.digest.clone(),
@@ -566,6 +574,24 @@ impl Plugin {
         ));
         self.status = Some("已复制到剪贴板".to_string());
         Ok(())
+    }
+
+    /// 一次剪贴板改动事件是不是自己写回的回声。顺手清掉过期的序号。
+    fn own_echo(&mut self, change_count: Option<i64>) -> bool {
+        let Some(written) = self.self_written else {
+            return false;
+        };
+        let Some(count) = change_count else {
+            return false;
+        };
+        if count < written {
+            // 比自己的写回还早的改动，晚到而已。
+            return false;
+        }
+        // 序号等于写回：就是这次写回。序号更大：写回之后又有一次改动，
+        // 而 watcher 只看到了后一次——那是别人的复制，照常记录。
+        self.self_written = None;
+        count == written
     }
 
     fn set_pinned(&mut self, reader: &mut impl Read, writer: &mut impl Write, pinned: bool) {
@@ -772,6 +798,9 @@ impl Plugin {
         writer: &mut impl Write,
         params: &Value,
     ) {
+        if self.own_echo(params.get("change_count").and_then(Value::as_i64)) {
+            return;
+        }
         let source = parse_source(params.get("source"));
         let at_ms = params
             .get("at_ms")
@@ -991,21 +1020,22 @@ fn matches_query(entry: &Entry, needle: &str) -> bool {
 }
 
 fn item_json(entry: &Entry, now: u64) -> Value {
+    // 来源单独占一列（`caption`），每一行都在同一个位置，应用名才能
+    // 上下对得上；时间与字数跟在后面，长短不一也不影响那一列。
     let source_label = entry
         .source
         .as_ref()
         .map(|source| format!("来自 {}", source.app))
         .unwrap_or_else(|| "来源未知".to_string());
     let time = relative_time(entry.copied_at, now);
-    let (title, subtitle, icon) = match entry.kind {
+    let (title, detail, icon) = match entry.kind {
         Kind::Text => {
             let text = entry.text.as_deref().unwrap_or("");
             let title = preview_text(text, 72);
             let count = text.chars().count();
-            let subtitle = format!("{source_label} · {time} · {count} 字");
             (
                 title,
-                subtitle,
+                format!("{time} · {count} 字"),
                 json!({ "kind": "symbol", "name": "clipboard" }),
             )
         }
@@ -1015,14 +1045,18 @@ fn item_json(entry: &Entry, now: u64) -> Value {
                 .map(|image| (image.width, image.height, image.bytes, image.thumb.clone()))
                 .unwrap_or((0, 0, 0, String::new()));
             let title = format!("图片 {width}×{height}");
-            let subtitle = format!("{source_label} · {time} · {}", format_bytes(bytes));
-            (title, subtitle, json!({ "kind": "blob", "key": thumb }))
+            (
+                title,
+                format!("{time} · {}", format_bytes(bytes)),
+                json!({ "kind": "blob", "key": thumb }),
+            )
         }
     };
     json!({
         "id": entry.id,
         "title": title,
-        "subtitle": subtitle,
+        "caption": source_label,
+        "subtitle": detail,
         "icon": icon,
         "actions": [
             { "id": "copy", "title": "复制", "kind": "copy", "primary": true },
@@ -1270,6 +1304,53 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(245_760), "240 KB");
         assert_eq!(format_bytes(2 * 1024 * 1024), "2.0 MB");
+    }
+
+    #[test]
+    fn the_echo_of_an_own_write_is_recognised_by_counter() {
+        let mut plugin = Plugin::new();
+        // Nothing written: nothing to recognise.
+        assert!(!plugin.own_echo(Some(41)));
+
+        plugin.self_written = Some(41);
+        // The change the write itself caused.
+        assert!(plugin.own_echo(Some(41)));
+        assert_eq!(plugin.self_written, None, "a spent counter is forgotten");
+
+        plugin.self_written = Some(50);
+        // A change older than the write, delivered late: not the echo.
+        assert!(!plugin.own_echo(Some(49)));
+        assert_eq!(plugin.self_written, Some(50));
+        // The watcher saw a later copy first: that is somebody's copy, and
+        // the counter is spent either way.
+        assert!(!plugin.own_echo(Some(51)));
+        assert_eq!(plugin.self_written, None);
+
+        // A host that reports no counter.
+        plugin.self_written = Some(60);
+        assert!(!plugin.own_echo(None));
+    }
+
+    #[test]
+    fn the_source_sits_in_its_own_column() {
+        let mut entry = Entry {
+            id: 1,
+            kind: Kind::Text,
+            digest: "text:x".to_string(),
+            text: Some("你好".to_string()),
+            image: None,
+            source: Some(Source {
+                app: "ZCode".to_string(),
+                bundle: String::new(),
+            }),
+            copied_at: 0,
+        };
+        let item = item_json(&entry, 0);
+        assert_eq!(item["caption"], json!("来自 ZCode"));
+        assert_eq!(item["subtitle"], json!("刚刚 · 2 字"));
+
+        entry.source = None;
+        assert_eq!(item_json(&entry, 0)["caption"], json!("来源未知"));
     }
 
     fn tiny_png(width: u32, height: u32) -> Vec<u8> {
