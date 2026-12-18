@@ -518,12 +518,45 @@ fn history_records_dedupes_filters_searches_and_deletes() {
         "the echo of our own write is not a copy"
     );
 
-    // A real new copy is recorded normally.
+    // A real new copy is recorded normally. Delivering the clipboard event
+    // raises the host's refresh flag: an open window is told to re-ask for
+    // its view instead of showing the history it had when it was opened.
     push_text(&provider, "new note", "Notes", now_ms());
-    let response = send_event(&provider, 7, WindowEventKind::Input, "", None, None);
+    assert!(
+        provider.take_window_refresh(),
+        "a clipboard event asks the open window for a fresh view"
+    );
+    assert!(
+        !provider.take_window_refresh(),
+        "the refresh is asked for once per change"
+    );
+    let response = send_event(&provider, 7, WindowEventKind::Refresh, "", None, None);
     let (items, _, _) = list_parts(&response.view);
     assert_eq!(items.len(), 4);
     assert_eq!(items[0].title, "new note");
+    assert!(
+        items[0]
+            .caption
+            .as_deref()
+            .is_some_and(|caption| caption.contains("来自 Notes")),
+        "the refreshed view carries the new entry's source"
+    );
+
+    // A refresh leaves the search filter alone: the view comes back for the
+    // query the window already had.
+    let response = send_event(&provider, 7, WindowEventKind::Input, "new", None, None);
+    let (items, _, _) = list_parts(&response.view);
+    assert_eq!(items.len(), 1);
+    push_text(&provider, "another note", "Notes", now_ms());
+    let response = send_event(&provider, 7, WindowEventKind::Refresh, "", None, None);
+    let (items, _, _) = list_parts(&response.view);
+    assert_eq!(
+        items.len(),
+        1,
+        "a refresh keeps the window's current search"
+    );
+    assert_eq!(items[0].title, "new note");
+    send_event(&provider, 7, WindowEventKind::Input, "", None, None);
 
     // Clicking an image copies the original PNG back.
     host.lock().unwrap().clipboard_png = None;
