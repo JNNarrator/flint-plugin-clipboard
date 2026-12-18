@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "flint-core"
-version = "1.3.10"
+version = "1.3.11"
 dependencies = [
  "memchr",
  "rustc-hash",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "flint-host"
-version = "1.3.10"
+version = "1.3.11"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "flint-platform"
-version = "1.3.10"
+version = "1.3.11"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "flint-protocol"
-version = "1.3.10"
+version = "1.3.11"
 dependencies = [
  "serde",
  "thiserror",

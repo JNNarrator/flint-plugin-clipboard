@@ -441,8 +441,26 @@ fn history_records_dedupes_filters_searches_and_deletes() {
         Some("filter:all"),
     );
 
-    // Clicking a row copies the text back and moves it to the top.
+    // Clicking a row copies the text back without reordering the history:
+    // the clicked row stays where it was.
     host.lock().unwrap().clipboard_text = None;
+    let response = send_event(
+        &provider,
+        7,
+        WindowEventKind::Action,
+        "",
+        Some(secret_id),
+        Some("copy"),
+    );
+    let (items, _, _) = list_parts(&response.view);
+    let ids: Vec<u64> = items.iter().map(|item| item.id).collect();
+    assert_eq!(ids, vec![hello_id, image_id, secret_id]);
+    assert_eq!(
+        host.lock().unwrap().clipboard_text.as_deref(),
+        Some("secret password")
+    );
+
+    // Copying a row again still leaves the order untouched.
     let response = send_event(
         &provider,
         7,
@@ -452,7 +470,8 @@ fn history_records_dedupes_filters_searches_and_deletes() {
         Some("copy"),
     );
     let (items, _, _) = list_parts(&response.view);
-    assert_eq!(items[0].id, hello_id);
+    let ids: Vec<u64> = items.iter().map(|item| item.id).collect();
+    assert_eq!(ids, vec![hello_id, image_id, secret_id]);
     assert_eq!(
         host.lock().unwrap().clipboard_text.as_deref(),
         Some("hello world")
@@ -608,7 +627,7 @@ fn history_and_images_survive_a_restart_and_corruption_is_ignored() {
 }
 
 #[test]
-fn hotkey_toggles_the_window_open_and_closed() {
+fn hotkey_opens_and_focuses_the_window() {
     let (provider, host, dir) = fresh("hotkey");
     let first = provider.hotkey_event("toggle");
     let request = match first {
@@ -618,18 +637,14 @@ fn hotkey_toggles_the_window_open_and_closed() {
     assert_eq!(request.title, "剪贴板");
     assert!(matches!(request.view, View::Notice { .. }));
 
+    // A second press returns the open request again: the host focuses the
+    // existing window instead of opening a second one. The window is closed
+    // with Escape or the close button, not the hotkey.
     let second = provider.hotkey_event("toggle");
-    assert_eq!(
-        second,
-        HotkeyOutcome::Close,
-        "second press closes the window"
-    );
-
-    let third = provider.hotkey_event("toggle");
-    assert!(
-        matches!(third, HotkeyOutcome::Open(_)),
-        "third press opens again"
-    );
+    match second {
+        HotkeyOutcome::Open(request) => assert_eq!(request.title, "剪贴板"),
+        other => panic!("second press should request the window, got {other:?}"),
+    }
 
     // The default chord was registered with the host.
     let defaults = host.lock().unwrap().hotkey_defaults.clone();

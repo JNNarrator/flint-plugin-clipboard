@@ -527,7 +527,8 @@ impl Plugin {
         self.persist(reader, writer);
     }
 
-    /// 点击历史行：把内容写回系统剪贴板、按 digest 抑制自身事件、置顶并持久化。
+    /// 点击历史行：把内容写回系统剪贴板并按 digest 抑制自身事件。
+    /// 不改变历史顺序：点开一条记录不是一次新的复制，它留在原位。
     fn copy_entry(
         &mut self,
         reader: &mut impl Read,
@@ -562,11 +563,6 @@ impl Plugin {
             entry.digest.clone(),
             copied_at.saturating_add(SUPPRESS_WINDOW_MS),
         ));
-        let mut entry = self.entries.remove(index);
-        entry.copied_at = copied_at;
-        self.entries.insert(0, entry);
-        self.sort_entries();
-        self.persist(reader, writer);
         Ok(())
     }
 
@@ -607,17 +603,15 @@ impl Plugin {
             "input": "",
             "view": view,
             "retention": "Session",
-            "size_hint": [560, 620],
+            "size_hint": [560, 360],
         })
     }
 
     fn toggle_hotkey(&mut self) -> Value {
-        if self.window_open {
-            self.window_open = false;
-            json!({ "close": true })
-        } else {
-            json!({ "window": self.open_request() })
-        }
+        // Always return the open request: the host's open_detached_request
+        // focuses an existing window instead of opening a second one. The
+        // user closes via the close button or Escape, not the hotkey.
+        json!({ "window": self.open_request() })
     }
 
     /// 当前历史 + 搜索 + 来源筛选 + 工具条组装成宿主渲染的 `View`。
