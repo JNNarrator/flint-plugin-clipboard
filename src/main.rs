@@ -727,6 +727,8 @@ impl Plugin {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
+                // A fresh query is not a copy result: retire any stale notice.
+                self.status = None;
             }
             "Action" => {
                 let action = params
@@ -752,6 +754,7 @@ impl Plugin {
                         } else {
                             Some(target.to_string())
                         };
+                        self.status = None;
                     }
                     _ => {}
                 }
