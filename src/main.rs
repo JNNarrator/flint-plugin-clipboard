@@ -407,6 +407,7 @@ impl Plugin {
         false
     }
 
+    /// 记一条文字。返回是否真的记了（被识别为自身回声时返回 `false`）。
     fn record_text(
         &mut self,
         reader: &mut impl Read,
@@ -414,10 +415,10 @@ impl Plugin {
         text: String,
         source: Option<Source>,
         at_ms: u64,
-    ) {
+    ) -> bool {
         let digest = format!("text:{}", digest_hex(text.as_bytes()));
         if self.suppressed(&digest) {
-            return;
+            return false;
         }
         if let Some(index) = self.entries.iter().position(|entry| entry.digest == digest) {
             let mut entry = self.entries.remove(index);
@@ -445,8 +446,10 @@ impl Plugin {
             self.enforce_limit(reader, writer);
         }
         self.persist(reader, writer);
+        true
     }
 
+    /// 记一条图片。返回是否真的记了（被识别为自身回声或保存失败时返回 `false`）。
     fn record_image(
         &mut self,
         reader: &mut impl Read,
@@ -454,7 +457,7 @@ impl Plugin {
         image: ImageInput,
         source: Option<Source>,
         at_ms: u64,
-    ) {
+    ) -> bool {
         let ImageInput {
             bytes,
             width,
@@ -463,7 +466,7 @@ impl Plugin {
         let hash = digest_hex(&bytes);
         let digest = format!("image:{hash}");
         if self.suppressed(&digest) {
-            return;
+            return false;
         }
         if let Some(index) = self.entries.iter().position(|entry| entry.digest == digest) {
             let mut entry = self.entries.remove(index);
@@ -472,7 +475,7 @@ impl Plugin {
             self.entries.insert(0, entry);
             self.sort_entries();
             self.persist(reader, writer);
-            return;
+            return true;
         }
 
         let blob = format!("img-{hash}");
@@ -482,13 +485,13 @@ impl Plugin {
         if let Err(error) = self.blob_put_with_eviction(reader, writer, &blob, &bytes) {
             self.status = Some(format!("保存图片失败：{error}"));
             self.persist(reader, writer);
-            return;
+            return false;
         }
         if let Err(error) = self.blob_put_with_eviction(reader, writer, &thumb, &thumb_bytes) {
             self.blob_delete(reader, writer, &blob);
             self.status = Some(format!("保存缩略图失败：{error}"));
             self.persist(reader, writer);
-            return;
+            return false;
         }
 
         let id = self.next_id;
@@ -514,6 +517,7 @@ impl Plugin {
         self.sort_entries();
         self.enforce_limit(reader, writer);
         self.persist(reader, writer);
+        true
     }
 
     fn delete_entry(&mut self, reader: &mut impl Read, writer: &mut impl Write, item_id: u64) {
@@ -756,6 +760,9 @@ impl Plugin {
                 // A fresh query is not a copy result: retire any stale notice.
                 self.status = None;
             }
+            // 宿主在窗口外有变化时（新的剪贴板事件）发来 Refresh，要一份新视图：
+            // 搜索词和筛选保持不变，不算一次输入，也不动当前提示。
+            "Refresh" => {}
             "Action" => {
                 let action = params
                     .get("action")
@@ -814,7 +821,11 @@ impl Plugin {
                 if text.is_empty() {
                     return;
                 }
-                self.record_text(reader, writer, text.to_string(), source, at_ms);
+                // 真的记了一条新内容：上一条提示（如「已复制到剪贴板」）不再
+                // 成立，清掉；自身回声被抑制时不走这里，提示保留。
+                if self.record_text(reader, writer, text.to_string(), source, at_ms) {
+                    self.status = None;
+                }
             }
             "image" => {
                 let Some(image) = params.get("image") else {
@@ -842,7 +853,7 @@ impl Plugin {
                 }
                 let width = image.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
                 let height = image.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
-                self.record_image(
+                if self.record_image(
                     reader,
                     writer,
                     ImageInput {
@@ -852,7 +863,9 @@ impl Plugin {
                     },
                     source,
                     at_ms,
-                );
+                ) {
+                    self.status = None;
+                }
             }
             _ => {}
         }

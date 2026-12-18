@@ -477,24 +477,34 @@ fn history_records_dedupes_filters_searches_and_deletes() {
         Some(hello_id),
         Some("copy"),
     );
-    let (items, _, _) = list_parts(&response.view);
+    let (items, _, actions) = list_parts(&response.view);
     let ids: Vec<u64> = items.iter().map(|item| item.id).collect();
     assert_eq!(ids, vec![hello_id, image_id, secret_id]);
     assert_eq!(
         host.lock().unwrap().clipboard_text.as_deref(),
         Some("hello world")
     );
+    assert!(
+        actions.iter().any(|action| action.id == "notice"),
+        "copying a row says so in the toolbar"
+    );
 
     // The watcher's self-triggered event for the same content is suppressed:
-    // the source must not flip to Flint and the timestamp must not churn.
+    // the source must not flip to Flint, the timestamp must not churn and the
+    // copy notice stays (an echo is not a new copy).
     push_text(&provider, "hello world", "Flint", now_ms());
-    let response = send_event(&provider, 7, WindowEventKind::Input, "", None, None);
-    let (items, _, _) = list_parts(&response.view);
+    assert!(provider.take_window_refresh());
+    let response = send_event(&provider, 7, WindowEventKind::Refresh, "", None, None);
+    let (items, _, actions) = list_parts(&response.view);
     assert_eq!(items.len(), 3);
     let caption = items[0].caption.as_deref().unwrap_or("");
     assert!(
         caption.contains("来自 Chrome"),
         "suppressed copy changed source: {caption}"
+    );
+    assert!(
+        actions.iter().any(|action| action.id == "notice"),
+        "the echo of our own copy keeps the copy notice"
     );
 
     // The host names the change counter of its own write, and the watcher's
@@ -509,18 +519,24 @@ fn history_records_dedupes_filters_searches_and_deletes() {
         "source": { "app": "Flint", "bundle": "" },
         "at_ms": now_ms(),
     }));
-    let response = send_event(&provider, 7, WindowEventKind::Input, "", None, None);
-    let (items, _, _) = list_parts(&response.view);
+    assert!(provider.take_window_refresh());
+    let response = send_event(&provider, 7, WindowEventKind::Refresh, "", None, None);
+    let (items, _, actions) = list_parts(&response.view);
     let ids: Vec<u64> = items.iter().map(|item| item.id).collect();
     assert_eq!(
         ids,
         vec![hello_id, image_id, secret_id],
         "the echo of our own write is not a copy"
     );
+    assert!(
+        actions.iter().any(|action| action.id == "notice"),
+        "the echo recognised by counter keeps the copy notice too"
+    );
 
     // A real new copy is recorded normally. Delivering the clipboard event
     // raises the host's refresh flag: an open window is told to re-ask for
-    // its view instead of showing the history it had when it was opened.
+    // its view instead of showing the history it had when it was opened. A
+    // real copy also retires the old copy notice.
     push_text(&provider, "new note", "Notes", now_ms());
     assert!(
         provider.take_window_refresh(),
@@ -531,7 +547,7 @@ fn history_records_dedupes_filters_searches_and_deletes() {
         "the refresh is asked for once per change"
     );
     let response = send_event(&provider, 7, WindowEventKind::Refresh, "", None, None);
-    let (items, _, _) = list_parts(&response.view);
+    let (items, _, actions) = list_parts(&response.view);
     assert_eq!(items.len(), 4);
     assert_eq!(items[0].title, "new note");
     assert!(
@@ -541,6 +557,10 @@ fn history_records_dedupes_filters_searches_and_deletes() {
             .is_some_and(|caption| caption.contains("来自 Notes")),
         "the refreshed view carries the new entry's source"
     );
+    assert!(
+        actions.iter().all(|action| action.id != "notice"),
+        "a new copy clears the old copy notice"
+    );
 
     // A refresh leaves the search filter alone: the view comes back for the
     // query the window already had.
@@ -548,6 +568,7 @@ fn history_records_dedupes_filters_searches_and_deletes() {
     let (items, _, _) = list_parts(&response.view);
     assert_eq!(items.len(), 1);
     push_text(&provider, "another note", "Notes", now_ms());
+    assert!(provider.take_window_refresh());
     let response = send_event(&provider, 7, WindowEventKind::Refresh, "", None, None);
     let (items, _, _) = list_parts(&response.view);
     assert_eq!(
