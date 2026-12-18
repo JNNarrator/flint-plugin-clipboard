@@ -33,10 +33,10 @@ flint plugin install dev.flint.clipboard
 
 ## 使用
 
-- 全局快捷键（默认 `⌥⌘V` / `Ctrl+Alt+V`）打开或关闭窗口；也可在启动器搜索「剪贴板」。
-- 顶部搜索框按内容过滤文字条目；图片条目按来源应用名或「图片」匹配。
+- 全局快捷键（默认 `⌥⌘V` / `Ctrl+Alt+V`）打开或聚焦窗口；也可在启动器搜索「剪贴板」。
+- 顶部输入框按内容过滤文字条目；图片条目按来源应用名或「图片」匹配；输入或切换筛选会清掉上一条提示。
 - 来源筛选 chips 与关键字同时生效（AND）：`全部` 加上历史里出现过的来源应用及条数。
-- 点击条目写回剪贴板并置顶；行内「删除」删掉记录及对应图片数据。
+- 点击条目写回剪贴板并提示「已复制到剪贴板」，不改变历史顺序；行内「删除」删掉记录及对应图片数据。
 - 工具条「钉住 / 取消钉住」把窗口置顶在当前屏幕位置。
 
 ## 开发
@@ -62,7 +62,9 @@ capabilities = ["ui.window", "clipboard.read", "clipboard.write", "clipboard.wat
 
 ## 发布
 
-1. 双架构构建，lipo 成 universal 二进制
-2. `flint plugin pack <dir> --out clipboard-<版本>-macos-universal.flintplugin`
-3. 打 tag `v<版本>`，把 `.flintplugin` 上传到该 release
-4. 在宿主仓库 `registry/plugins/dev.flint.clipboard.toml` 登记条目
+1. 改 `Cargo.toml` 与 `plugin.toml` 的版本号，提交
+2. 打 tag `v<版本>` 并推送：`.github/workflows/release.yml` 会在 GitHub Actions 上
+   构建 macOS universal 与 Windows x86_64 两个 `.flintplugin`，附 `SHA256SUMS`
+   上传到该 release
+3. 在宿主仓库 `registry/plugins/dev.flint.clipboard.toml` 登记条目（版本、commit、
+   各平台 asset 的 sha256），运行 `./scripts/build-registry.sh`

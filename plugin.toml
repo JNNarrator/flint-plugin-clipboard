@@ -1,7 +1,7 @@
 schema = "spark/1"
 id = "dev.flint.clipboard"
 name = "剪贴板"
-version = "0.1.0"
+version = "0.2.0"
 description = "剪贴板历史：文字与图片、来源应用、搜索筛选、置顶窗口、独立全局快捷键"
 entry = "flint-plugin-clipboard"
 window = "detached"

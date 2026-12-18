@@ -1,6 +1,6 @@
 [package]
 name = "flint-plugin-clipboard"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 description = "Clipboard history manager for Flint: text and images, source app, search, filter, pin and hotkey"
@@ -17,8 +17,8 @@ png = "0.17"
 sha2 = "0.10"
 
 [dev-dependencies]
-# The e2e test drives a real Sidecar/SidecarProvider against the real plugin.
-# Local Flint checkout while the host protocol extension is still on main's
-# working tree; switch back to git dependencies when publishing.
-flint-host = { path = "../Flint/crates/flint-host", package = "flint-host" }
-flint-protocol = { path = "../Flint/crates/flint-protocol", package = "flint-protocol" }
+# The e2e test drives a real Sidecar/SidecarProvider against the real plugin,
+# so it needs the host crates. Git, not crates.io: they are not published, and
+# a local path would drag the whole host workspace along.
+flint-host = { git = "https://github.com/JNNarrator/flint", branch = "main", package = "flint-host" }
+flint-protocol = { git = "https://github.com/JNNarrator/flint", branch = "main", package = "flint-protocol" }

@@ -1,0 +1,96 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build both architectures
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+
+      - name: Stage universal binary
+        run: |
+          mkdir -p stage
+          cp plugin.toml stage/
+          lipo -create -output stage/flint-plugin-clipboard \
+            target/aarch64-apple-darwin/release/flint-plugin-clipboard \
+            target/x86_64-apple-darwin/release/flint-plugin-clipboard
+          file stage/flint-plugin-clipboard
+
+      - name: Pack
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          python3 scripts/pack.py stage flint-plugin-clipboard \
+            "dev.flint.clipboard-${VERSION}-macos-universal.flintplugin"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: "*.flintplugin"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Stage
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item plugin.toml stage/
+          Copy-Item target/release/flint-plugin-clipboard.exe stage/
+
+      - name: Pack
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          python scripts/pack.py stage flint-plugin-clipboard.exe \
+            "dev.flint.clipboard-${VERSION}-windows-x86_64.flintplugin"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: "*.flintplugin"
+
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect and checksum
+        run: |
+          mkdir -p release
+          find artifacts -name '*.flintplugin' -exec cp {} release/ \;
+          cd release
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true
