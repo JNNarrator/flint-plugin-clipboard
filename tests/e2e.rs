@@ -319,6 +319,10 @@ fn search_opens_the_clipboard_window() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].title, "剪贴板");
     assert_eq!(items[0].actions[0].kind, ActionKind::OpenWindow);
+    // 「剪切板」是常见的错写/口误写法，和「剪贴板」只差一个字，
+    // 子串匹配不会命中，必须作为别名显式支持。
+    assert_eq!(provider.query(&Query::new("剪切板"), 10).len(), 1);
+    assert_eq!(provider.query(&Query::new("剪切板历史"), 10).len(), 1);
     assert_eq!(provider.query(&Query::new("clipboard"), 10).len(), 1);
     assert_eq!(provider.query(&Query::new("clip"), 10).len(), 1);
     assert_eq!(provider.query(&Query::new("微信"), 10).len(), 0);

@@ -975,11 +975,16 @@ fn parse_source(value: Option<&Value>) -> Option<Source> {
     })
 }
 
-/// 搜索入口：搜「剪贴板 / clipboard / clip」返回一条打开窗口的结果。
+/// 搜索入口：搜「剪贴板 / 剪切板 / clipboard / clip」返回一条打开窗口的结果。
+///
+/// 「剪切板」是很多人实际会打的写法（把「粘贴」说成「剪切」），和正式名
+/// 「剪贴板」只差一个字，子串匹配对不上；它必须作为别名显式列出。
 fn handle_query(text: &str) -> Vec<Value> {
     const ALIASES: &[&str] = &[
         "剪贴板",
         "剪贴板历史",
+        "剪切板",
+        "剪切板历史",
         "clipboard",
         "clip",
         "clipboard history",
